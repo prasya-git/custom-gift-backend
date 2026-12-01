@@ -1,4 +1,3 @@
-
 const orders = require('../models/orderModel')
 const gifts = require('../models/giftModel')
 const mongoose = require('mongoose')
@@ -7,24 +6,17 @@ const stripe = process.env.STRIPE_SK
     ? require('stripe')(process.env.STRIPE_SK)
     : null
 
-
-// -----------------------------------------------------
-// COMMON FUNCTIONS
-// -----------------------------------------------------
+// Common Functions
 
 // Get delivery charge from settings
 const getDeliveryCharge = async () => {
     const storeSettings = await settings.findOne({ key: 'store' })
-
     const charge = Number(storeSettings?.deliveryCharge ?? 50)
-
     return Number.isFinite(charge) && charge >= 0 ? charge : 50
 }
 
-
 // Validate gift items and get prices from MongoDB
 const prepareOrderItems = async (items) => {
-
     if (!Array.isArray(items) || items.length === 0) {
         throw new Error('Order Items Missing')
     }
@@ -33,13 +25,11 @@ const prepareOrderItems = async (items) => {
     let totalAmount = 0
 
     for (const item of items) {
-
         if (!mongoose.isValidObjectId(item.giftId)) {
             throw new Error('Invalid Gift ID')
         }
 
         const quantity = Number(item.quantity)
-
         if (!Number.isInteger(quantity) || quantity < 1) {
             throw new Error('Invalid Quantity')
         }
@@ -49,16 +39,12 @@ const prepareOrderItems = async (items) => {
             status: 'active'
         })
 
-        if (!gift) {
-            throw new Error('Gift Not Found')
-        }
+        if (!gift) throw new Error('Gift Not Found')
 
         const customization = item.customization || {}
 
         if (!gift.customizable && (
-            customization.name ||
-            customization.message ||
-            customization.photo
+            customization.name || customization.message || customization.photo
         )) {
             throw new Error(`${gift.name} does not support customization`)
         }
@@ -69,7 +55,6 @@ const prepareOrderItems = async (items) => {
             image: gift.image,
             price: gift.price,
             quantity,
-
             customization: {
                 name: customization.name || '',
                 message: customization.message || '',
@@ -80,34 +65,23 @@ const prepareOrderItems = async (items) => {
         totalAmount += Number(gift.price) * quantity
     }
 
-    return {
-        orderItems,
-        totalAmount
-    }
+    return { orderItems, totalAmount }
 }
-
 
 // Reserve stock safely
 const reserveStock = async (orderItems) => {
-
     const reservedItems = []
 
     try {
-
         for (const item of orderItems) {
-
             const updatedGift = await gifts.findOneAndUpdate(
                 {
                     _id: item.giftId,
                     status: 'active',
                     stock: { $gte: item.quantity }
                 },
-                {
-                    $inc: { stock: -item.quantity }
-                },
-                {
-                    new: true
-                }
+                { $inc: { stock: -item.quantity } },
+                { new: true }
             )
 
             if (!updatedGift) {
@@ -118,78 +92,52 @@ const reserveStock = async (orderItems) => {
         }
 
         return true
-
     } catch (error) {
-
         // Restore stock reserved before the error
         for (const item of reservedItems) {
             await gifts.findByIdAndUpdate(item.giftId, {
                 $inc: { stock: item.quantity }
             })
         }
-
         throw error
     }
 }
 
-
 // Restore stock only once for an order
 const restoreOrderStock = async (orderId) => {
-
     const order = await orders.findOneAndUpdate(
         {
             _id: orderId,
             stockReserved: true,
             stockRestored: false
         },
-        {
-            $set: {
-                stockRestored: true
-            }
-        },
-        {
-            new: true
-        }
+        { $set: { stockRestored: true } },
+        { new: true }
     )
 
-    if (!order) {
-        return false
-    }
+    if (!order) return false
 
     for (const item of order.items) {
-
         await gifts.findByIdAndUpdate(item.giftId, {
-            $inc: {
-                stock: item.quantity
-            }
+            $inc: { stock: item.quantity }
         })
     }
 
     return true
 }
 
-
-// -----------------------------------------------------
-// PLACE ORDER - CASH ON DELIVERY
-// -----------------------------------------------------
-
+// Place Order - Cash on Delivery
 exports.placeOrderController = async (req, res) => {
-
     try {
-
         const { items, deliveryAddress, paymentMethod } = req.body
 
         if (!items || items.length === 0 || !deliveryAddress) {
-            return res.status(400).json({
-                message: 'Order Details Missing'
-            })
+            return res.status(400).json({ message: 'Order Details Missing' })
         }
 
         if (
-            !deliveryAddress.name ||
-            !deliveryAddress.phone ||
-            !deliveryAddress.address ||
-            !deliveryAddress.city ||
+            !deliveryAddress.name || !deliveryAddress.phone ||
+            !deliveryAddress.address || !deliveryAddress.city ||
             !deliveryAddress.pincode
         ) {
             return res.status(400).json({
@@ -204,53 +152,34 @@ exports.placeOrderController = async (req, res) => {
             })
         }
 
-        const { orderItems, totalAmount } =
-            await prepareOrderItems(items)
-
+        const { orderItems, totalAmount } = await prepareOrderItems(items)
         const deliveryCharge = await getDeliveryCharge()
 
-        // Reserve stock
         await reserveStock(orderItems)
 
         let newOrder
 
         try {
-
             newOrder = await orders.create({
-
                 orderId: `GFT${Date.now()}`,
-
                 userId: req.userId,
-
                 items: orderItems,
-
                 totalAmount: totalAmount + deliveryCharge,
-
                 deliveryCharge,
-
                 paymentMethod: 'COD',
-
                 paymentStatus: 'Pending',
-
                 orderStatus: 'Order Placed',
-
                 stockReserved: true,
-
                 stockRestored: false,
-
                 deliveryAddress
-
             })
-
         } catch (error) {
-
             // Restore stock if order creation fails
             for (const item of orderItems) {
                 await gifts.findByIdAndUpdate(item.giftId, {
                     $inc: { stock: item.quantity }
                 })
             }
-
             throw error
         }
 
@@ -258,29 +187,18 @@ exports.placeOrderController = async (req, res) => {
             message: 'Order Placed Successfully',
             order: newOrder
         })
-
     } catch (error) {
-
         console.error('Place Order Error:', error.message)
-
-        res.status(400).json({
-            message: error.message
-        })
+        res.status(400).json({ message: error.message })
     }
 }
 
-
-// -----------------------------------------------------
-// CREATE STRIPE CHECKOUT SESSION - ONLINE PAYMENT
-// -----------------------------------------------------
-
+// Create Stripe Checkout Session - Online Payment
 exports.createCheckoutSessionController = async (req, res) => {
-
     let newOrder = null
     let session = null
 
     try {
-
         if (!stripe) {
             return res.status(500).json({
                 message: 'Stripe is not configured. Check STRIPE_SK in backend .env'
@@ -290,16 +208,12 @@ exports.createCheckoutSessionController = async (req, res) => {
         const { items, deliveryAddress } = req.body
 
         if (!items || items.length === 0 || !deliveryAddress) {
-            return res.status(400).json({
-                message: 'Order Details Missing'
-            })
+            return res.status(400).json({ message: 'Order Details Missing' })
         }
 
         if (
-            !deliveryAddress.name ||
-            !deliveryAddress.phone ||
-            !deliveryAddress.address ||
-            !deliveryAddress.city ||
+            !deliveryAddress.name || !deliveryAddress.phone ||
+            !deliveryAddress.address || !deliveryAddress.city ||
             !deliveryAddress.pincode
         ) {
             return res.status(400).json({
@@ -308,53 +222,33 @@ exports.createCheckoutSessionController = async (req, res) => {
         }
 
         // Get actual gift prices from database
-        const { orderItems, totalAmount } =
-            await prepareOrderItems(items)
-
+        const { orderItems, totalAmount } = await prepareOrderItems(items)
         const deliveryCharge = await getDeliveryCharge()
-
         const finalAmount = totalAmount + deliveryCharge
 
-        // Reserve stock
         await reserveStock(orderItems)
 
         try {
-
             newOrder = await orders.create({
-
                 orderId: `GFT${Date.now()}`,
-
                 userId: req.userId,
-
                 items: orderItems,
-
                 totalAmount: finalAmount,
-
                 deliveryCharge,
-
                 paymentMethod: 'Online',
-
                 paymentStatus: 'Pending',
-
                 orderStatus: 'Order Placed',
-
                 stockReserved: true,
-
                 stockRestored: false,
-
                 deliveryAddress
-
             })
-
         } catch (error) {
-
             // Restore stock if order creation fails
             for (const item of orderItems) {
                 await gifts.findByIdAndUpdate(item.giftId, {
                     $inc: { stock: item.quantity }
                 })
             }
-
             throw error
         }
 
@@ -364,36 +258,25 @@ exports.createCheckoutSessionController = async (req, res) => {
 
         // Create Stripe Checkout Session
         session = await stripe.checkout.sessions.create({
-
             mode: 'payment',
-
-            line_items: [
-                {
-                    price_data: {
-                        currency: 'inr',
-                        product_data: {
-                            name: `GIFTORA Order ${newOrder.orderId}`,
-                            description: 'Customized Gift Order'
-                        },
-                        unit_amount: Math.round(finalAmount * 100)
+            line_items: [{
+                price_data: {
+                    currency: 'inr',
+                    product_data: {
+                        name: `GIFTORA Order ${newOrder.orderId}`,
+                        description: 'Customized Gift Order'
                     },
-                    quantity: 1
-                }
-            ],
-
+                    unit_amount: Math.round(finalAmount * 100)
+                },
+                quantity: 1
+            }],
             metadata: {
                 orderId: newOrder._id.toString(),
                 userId: req.userId.toString()
             },
-
-            success_url:
-                `${clientURL}/payment-success?session_id={CHECKOUT_SESSION_ID}`,
-
-            cancel_url:
-                `${clientURL}/payment-failed?session_id={CHECKOUT_SESSION_ID}`,
-
+            success_url: `${clientURL}/payment-success?session_id={CHECKOUT_SESSION_ID}`,
+            cancel_url: `${clientURL}/payment-failed?session_id={CHECKOUT_SESSION_ID}`,
             expires_at: Math.floor(Date.now() / 1000) + (30 * 60)
-
         })
 
         // Save Stripe session ID
@@ -406,9 +289,7 @@ exports.createCheckoutSessionController = async (req, res) => {
             url: session.url,
             orderId: newOrder.orderId
         })
-
     } catch (error) {
-
         console.error('Stripe Checkout Error:', error.message)
 
         // Expire Stripe session if it was created
@@ -436,15 +317,9 @@ exports.createCheckoutSessionController = async (req, res) => {
     }
 }
 
-
-// -----------------------------------------------------
-// VERIFY STRIPE PAYMENT
-// -----------------------------------------------------
-
+// Verify Stripe Payment
 exports.verifyStripePaymentController = async (req, res) => {
-
     try {
-
         if (!stripe) {
             return res.status(500).json({
                 success: false,
@@ -498,7 +373,6 @@ exports.verifyStripePaymentController = async (req, res) => {
 
         // Update payment status
         order.paymentStatus = 'Paid'
-
         order.stripePaymentIntentId =
             typeof session.payment_intent === 'string'
                 ? session.payment_intent
@@ -511,11 +385,8 @@ exports.verifyStripePaymentController = async (req, res) => {
             message: 'Payment Verified Successfully',
             order
         })
-
     } catch (error) {
-
         console.error('Payment Verification Error:', error.message)
-
         res.status(500).json({
             success: false,
             message: error.message
@@ -523,47 +394,30 @@ exports.verifyStripePaymentController = async (req, res) => {
     }
 }
 
-
-// -----------------------------------------------------
-// STRIPE WEBHOOK
-// -----------------------------------------------------
-
+// Stripe Webhook
 exports.stripeWebhookController = async (req, res) => {
-
-    if (!stripe) {
-        return res.status(500).send('Stripe is not configured')
-    }
+    if (!stripe) return res.status(500).send('Stripe is not configured')
 
     const signature = req.headers['stripe-signature']
-
     let event
 
     try {
-
         event = stripe.webhooks.constructEvent(
             req.body,
             signature,
             process.env.STRIPE_WEBHOOK_SECRET
         )
-
     } catch (error) {
-
         console.error('Stripe Webhook Signature Error:', error.message)
-
-        return res.status(400).send(
-            `Webhook Error: ${error.message}`
-        )
+        return res.status(400).send(`Webhook Error: ${error.message}`)
     }
 
     try {
-
         const session = event.data.object
 
         // Payment completed
         if (event.type === 'checkout.session.completed') {
-
             if (session.payment_status === 'paid' && session.metadata) {
-
                 const order = await orders.findOne({
                     _id: session.metadata.orderId,
                     userId: session.metadata.userId,
@@ -571,14 +425,11 @@ exports.stripeWebhookController = async (req, res) => {
                 })
 
                 if (order && order.paymentStatus !== 'Paid') {
-
                     order.paymentStatus = 'Paid'
-
                     order.stripePaymentIntentId =
                         typeof session.payment_intent === 'string'
                             ? session.payment_intent
                             : session.payment_intent?.id || null
-
                     await order.save()
                 }
             }
@@ -586,62 +437,40 @@ exports.stripeWebhookController = async (req, res) => {
 
         // Checkout session expired
         if (event.type === 'checkout.session.expired') {
-
             const order = await orders.findOne({
                 stripeSessionId: session.id
             })
 
             if (order && order.paymentStatus !== 'Paid') {
-
                 order.paymentStatus = 'Failed'
                 order.orderStatus = 'Cancelled'
-
                 await order.save()
-
                 await restoreOrderStock(order._id)
             }
         }
 
-        res.status(200).json({
-            received: true
-        })
-
+        res.status(200).json({ received: true })
     } catch (error) {
-
         console.error('Stripe Webhook Processing Error:', error.message)
-
-        res.status(500).json({
-            message: 'Webhook Processing Failed'
-        })
+        res.status(500).json({ message: 'Webhook Processing Failed' })
     }
 }
 
-
-// -----------------------------------------------------
-// CANCEL STRIPE CHECKOUT SESSION
-// -----------------------------------------------------
-
+// Cancel Stripe Checkout Session
 exports.cancelCheckoutSessionController = async (req, res) => {
-
     try {
-
         if (!stripe) {
-            return res.status(500).json({
-                message: 'Stripe is not configured'
-            })
+            return res.status(500).json({ message: 'Stripe is not configured' })
         }
 
         const { sessionId } = req.params
-
         const order = await orders.findOne({
             stripeSessionId: sessionId,
             userId: req.userId
         })
 
         if (!order) {
-            return res.status(404).json({
-                message: 'Order Not Found'
-            })
+            return res.status(404).json({ message: 'Order Not Found' })
         }
 
         if (order.paymentStatus === 'Paid') {
@@ -654,14 +483,11 @@ exports.cancelCheckoutSessionController = async (req, res) => {
 
         // Payment may have completed before the user returned
         if (session.payment_status === 'paid') {
-
             order.paymentStatus = 'Paid'
-
             order.stripePaymentIntentId =
                 typeof session.payment_intent === 'string'
                     ? session.payment_intent
                     : session.payment_intent?.id || null
-
             await order.save()
 
             return res.status(400).json({
@@ -683,206 +509,129 @@ exports.cancelCheckoutSessionController = async (req, res) => {
 
         order.orderStatus = 'Cancelled'
         order.paymentStatus = 'Failed'
-
         await order.save()
-
         await restoreOrderStock(order._id)
 
         res.status(200).json({
             success: true,
             message: 'Checkout Cancelled Successfully'
         })
-
     } catch (error) {
-
         console.error('Cancel Checkout Error:', error.message)
-
-        res.status(500).json({
-            message: error.message
-        })
+        res.status(500).json({ message: error.message })
     }
 }
 
-
-// -----------------------------------------------------
-// GET LOGGED-IN USER ORDERS
-// -----------------------------------------------------
-
+// Get Logged-in User Orders
 exports.getUserOrdersController = async (req, res) => {
-
     try {
-
-        const userOrders = await orders.find({
-            userId: req.userId
-        })
+        const userOrders = await orders.find({ userId: req.userId })
             .populate('items.giftId')
             .sort({ createdAt: -1 })
 
         res.status(200).json(userOrders)
-
     } catch (error) {
-
-        res.status(500).json({
-            message: error.message
-        })
+        res.status(500).json({ message: error.message })
     }
 }
 
-
-// -----------------------------------------------------
-// VIEW SINGLE ORDER - OWNER ONLY
-// -----------------------------------------------------
-
+// View Single Order - Owner Only
 exports.viewOrderController = async (req, res) => {
-
     try {
-
         const { id } = req.params
-
         const order = await orders.findOne({
             _id: id,
             userId: req.userId
         }).populate('items.giftId')
 
         if (!order) {
-            return res.status(404).json({
-                message: 'Order Not Found'
-            })
+            return res.status(404).json({ message: 'Order Not Found' })
         }
 
         res.status(200).json(order)
-
     } catch (error) {
-
-        res.status(500).json({
-            message: error.message
-        })
+        res.status(500).json({ message: error.message })
     }
 }
 
-
-// -----------------------------------------------------
-// GET ALL ORDERS - ADMIN
-// -----------------------------------------------------
-
+// Get All Orders - Admin
 exports.getAllOrdersController = async (req, res) => {
-
     try {
-
         const allOrders = await orders.find()
             .populate('userId', 'username email phone')
             .populate('items.giftId')
             .sort({ createdAt: -1 })
 
         res.status(200).json(allOrders)
-
     } catch (error) {
-
-        res.status(500).json({
-            message: error.message
-        })
+        res.status(500).json({ message: error.message })
     }
 }
 
-
-// -----------------------------------------------------
-// UPDATE ORDER STATUS - ADMIN
-// -----------------------------------------------------
-
+// Update Order Status - Admin
 exports.updateOrderStatusController = async (req, res) => {
-
     try {
-
         const { id } = req.params
         const { orderStatus, paymentStatus } = req.body
 
         const allowedStatuses = [
-            'Order Placed',
-            'Processing',
-            'Shipped',
-            'Delivered',
-            'Cancelled'
+            'Order Placed', 'Processing', 'Shipped',
+            'Delivered', 'Cancelled'
         ]
 
         const updateData = {}
 
         if (orderStatus !== undefined) {
-
             if (!allowedStatuses.includes(orderStatus)) {
-                return res.status(400).json({
-                    message: 'Invalid Order Status'
-                })
+                return res.status(400).json({ message: 'Invalid Order Status' })
             }
-
             updateData.orderStatus = orderStatus
         }
 
         // Do not allow admin to manually mark an order as paid
         if (paymentStatus !== undefined) {
-
             if (!['Pending', 'Failed'].includes(paymentStatus)) {
                 return res.status(400).json({
                     message: 'Payment Status Can Only Be Updated by Payment Verification'
                 })
             }
-
             updateData.paymentStatus = paymentStatus
         }
 
         if (Object.keys(updateData).length === 0) {
-            return res.status(400).json({
-                message: 'No Status Provided'
-            })
+            return res.status(400).json({ message: 'No Status Provided' })
         }
 
         const updatedOrder = await orders.findByIdAndUpdate(
             id,
             updateData,
-            {
-                new: true,
-                runValidators: true
-            }
+            { new: true, runValidators: true }
         )
 
         if (!updatedOrder) {
-            return res.status(404).json({
-                message: 'Order Not Found'
-            })
+            return res.status(404).json({ message: 'Order Not Found' })
         }
 
         res.status(200).json({
             message: 'Order Updated Successfully',
             order: updatedOrder
         })
-
     } catch (error) {
-
-        res.status(500).json({
-            message: error.message
-        })
+        res.status(500).json({ message: error.message })
     }
 }
 
-
-// -----------------------------------------------------
-// CANCEL ORDER - USER
-// -----------------------------------------------------
-
+// Cancel Order - User
 exports.cancelOrderController = async (req, res) => {
-
     try {
-
         const { id } = req.params
-
         const order = await orders.findOne({
             _id: id,
             userId: req.userId
         })
 
         if (!order) {
-            return res.status(404).json({
-                message: 'Order Not Found'
-            })
+            return res.status(404).json({ message: 'Order Not Found' })
         }
 
         if (!['Order Placed', 'Processing'].includes(order.orderStatus)) {
@@ -903,15 +652,12 @@ exports.cancelOrderController = async (req, res) => {
             order.stripeSessionId &&
             stripe
         ) {
-
             const session = await stripe.checkout.sessions.retrieve(
                 order.stripeSessionId
             )
 
             if (session.payment_status === 'paid') {
-
                 order.paymentStatus = 'Paid'
-
                 await order.save()
 
                 return res.status(400).json({
@@ -926,9 +672,7 @@ exports.cancelOrderController = async (req, res) => {
             }
 
             if (session.status === 'open') {
-                await stripe.checkout.sessions.expire(
-                    order.stripeSessionId
-                )
+                await stripe.checkout.sessions.expire(order.stripeSessionId)
             }
         }
 
@@ -939,20 +683,14 @@ exports.cancelOrderController = async (req, res) => {
         }
 
         await order.save()
-
         await restoreOrderStock(order._id)
 
         res.status(200).json({
             message: 'Order Cancelled Successfully',
             order
         })
-
     } catch (error) {
-
         console.error('Cancel Order Error:', error.message)
-
-        res.status(500).json({
-            message: error.message
-        })
+        res.status(500).json({ message: error.message })
     }
 }

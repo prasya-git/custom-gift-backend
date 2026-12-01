@@ -1,7 +1,6 @@
 const jwt = require('jsonwebtoken')
 
 const adminMiddleware = (req, res, next) => {
-
     console.log('Inside Admin Middleware')
 
     const authHeader = req.headers.authorization
@@ -13,7 +12,6 @@ const adminMiddleware = (req, res, next) => {
     const token = authHeader.split(' ')[1]
 
     try {
-
         const jwtResponse = jwt.verify(token, process.env.JWTSECRET)
 
         if (jwtResponse.role !== 'admin') {
@@ -25,11 +23,8 @@ const adminMiddleware = (req, res, next) => {
         req.role = jwtResponse.role
 
         next()
-
     } catch (error) {
-
         res.status(401).json('Invalid Admin Token')
-
     }
 }
 

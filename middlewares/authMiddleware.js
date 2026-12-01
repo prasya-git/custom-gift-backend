@@ -1,7 +1,6 @@
 const jwt = require('jsonwebtoken')
 
 const authMiddleware = (req, res, next) => {
-
     console.log('Inside Authentication Middleware')
 
     const authHeader = req.headers.authorization
@@ -13,7 +12,6 @@ const authMiddleware = (req, res, next) => {
     const token = authHeader.split(' ')[1]
 
     try {
-
         const jwtResponse = jwt.verify(token, process.env.JWTSECRET)
 
         req.payload = jwtResponse.userMail
@@ -21,11 +19,8 @@ const authMiddleware = (req, res, next) => {
         req.role = jwtResponse.role
 
         next()
-
     } catch (error) {
-
         res.status(401).json('Invalid or Expired Token')
-
     }
 }
 
